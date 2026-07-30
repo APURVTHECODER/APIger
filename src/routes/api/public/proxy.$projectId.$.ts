@@ -18,7 +18,7 @@ import type { JsonValue } from "@/lib/openapi";
 
 const paramsSchema = z.object({
   projectId: z.string().uuid(),
-  _splat: z.string().optional(),
+  _: z.string().optional(),
 });
 
 interface ProjectRecord {
@@ -155,9 +155,63 @@ async function handle({
   }
 
   const incoming = new URL(request.url);
-  const suffix = parsed.data._splat ?? "";
+  const isMock = incoming.searchParams.get("mock") === "true" || request.headers.get("x-driftguard-mock") === "true";
+
+  // Extract path suffix directly from incoming URL pathname
+  const prefix = `/api/public/proxy/${parsed.data.projectId}`;
+  const rawSuffix = incoming.pathname.startsWith(prefix)
+    ? incoming.pathname.slice(prefix.length)
+    : "";
+  const suffix = rawSuffix.replace(/^\/+/, "");
+  const requestPath = suffix ? `/${suffix}` : "/";
+
+  // 1. Check Mock Mode
+  if (isMock) {
+    const { matchSpecPath, responseSchemaFor, generateMockData } = await import("@/lib/openapi");
+    const specPath = matchSpecPath(project.openapi_spec, requestPath);
+    const mockStatusCode = Number(incoming.searchParams.get("status") || "200");
+    
+    let mockPayload: any = null;
+    let schemaFound = false;
+
+    if (specPath) {
+      const schema = responseSchemaFor(project.openapi_spec, specPath, request.method, mockStatusCode);
+      if (schema) {
+        const components = typeof project.openapi_spec === "object" && project.openapi_spec !== null && !Array.isArray(project.openapi_spec)
+          ? (project.openapi_spec as any).components
+          : undefined;
+        mockPayload = generateMockData(schema, components);
+        schemaFound = true;
+      }
+    }
+
+    if (!schemaFound) {
+      // Fallback response with warning
+      mockPayload = {
+        message: "Auto-generated mock. No exact schema found for this endpoint in your spec.",
+        method: request.method,
+        path: requestPath,
+        status: mockStatusCode,
+      };
+    }
+
+    return Response.json(mockPayload, {
+      status: mockStatusCode,
+      headers: {
+        "x-driftguard-mocked": "true",
+        "x-driftguard-project": project.id,
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Headers": "*",
+      }
+    });
+  }
+
   const base = project.target_api_url.replace(/\/+$/, "");
-  const upstreamUrl = `${base}/${suffix}${incoming.search}`;
+  const upstreamUrl = suffix
+    ? `${base}/${suffix}${incoming.search}`
+    : `${base}${incoming.search}`;
+
+  console.log(`[driftguard] Upstream target: ${upstreamUrl}`);
 
   const startedAt = Date.now();
   let upstream: Response;
@@ -178,18 +232,72 @@ async function handle({
   const responseHeaders = forwardHeaders(upstream.headers);
   responseHeaders.set("x-driftguard-project", project.id);
   responseHeaders.set("x-driftguard-latency", String(latencyMs));
+  responseHeaders.set("Access-Control-Allow-Origin", "*");
+  responseHeaders.set("Access-Control-Allow-Headers", "*");
 
-  // Detached from the response cycle — validation never blocks the client.
-  schedule(() =>
-    persistDrift({
-      project,
-      requestPath: `/${suffix}`,
-      method: request.method,
-      statusCode: upstream.status,
-      bodyText,
-      latencyMs,
-    }),
-  );
+  const isPlayground = request.headers.get("x-driftguard-playground") === "true";
+  let driftFindingsJson = "[]";
+  let driftCount = 0;
+
+  if (isPlayground) {
+    let payload: any = null;
+    try {
+      payload = JSON.parse(bodyText);
+    } catch {}
+
+    if (payload !== null) {
+      const { detectDrift } = await import("@/lib/drift-engine.server");
+      const findings = detectDrift({
+        projectId: project.id,
+        specVersion: project.updated_at,
+        spec: project.openapi_spec,
+        requestPath,
+        method: request.method,
+        statusCode: upstream.status,
+        payload,
+      });
+
+      driftCount = findings.length;
+      driftFindingsJson = JSON.stringify(findings);
+
+      if (findings.length > 0) {
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const { error: dbErr } = await supabaseAdmin.from("drift_events").insert(
+          findings.map((finding) => ({
+            project_id: project.id,
+            method: finding.method,
+            endpoint: finding.endpoint,
+            status_code: finding.statusCode,
+            severity: finding.severity,
+            instance_path: finding.instancePath,
+            expected_type: finding.expectedType,
+            actual_value: finding.actualValue,
+            message: finding.message,
+            latency_ms: latencyMs,
+          })),
+        );
+        if (dbErr) {
+          console.error("[driftguard] playground drift persistence failed", dbErr.message);
+        }
+      }
+    }
+    
+    responseHeaders.set("x-driftguard-drift", driftCount > 0 ? "true" : "false");
+    responseHeaders.set("x-driftguard-findings-count", String(driftCount));
+    responseHeaders.set("x-driftguard-findings", encodeURIComponent(driftFindingsJson));
+  } else {
+    // Detached from the response cycle — validation never blocks the client.
+    schedule(() =>
+      persistDrift({
+        project,
+        requestPath,
+        method: request.method,
+        statusCode: upstream.status,
+        bodyText,
+        latencyMs,
+      }),
+    );
+  }
 
   return new Response(bodyText, {
     status: upstream.status,

@@ -4,6 +4,15 @@ import { supabase } from "@/integrations/supabase/client";
 import { trackError } from "@/lib/error-tracking";
 import type { JsonValue } from "@/lib/openapi";
 
+export interface PaginatedResult<T> {
+  data: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+
 export interface ProjectRow {
   id: string;
   name: string;
@@ -83,6 +92,64 @@ export const projectEventsQuery = (projectId: string | undefined) =>
         return (data ?? []) as DriftEventRow[];
       } catch (error) {
         trackError(error as Error, { query: 'projectEvents', projectId });
+        throw error;
+      }
+    },
+    staleTime: 15_000,
+  });
+
+export const paginatedEventsQuery = (opts: {
+  projectId?: string;
+  page: number;
+  pageSize: number;
+  severity?: string;
+  search?: string;
+}) =>
+  queryOptions({
+    queryKey: ["drift-events", "paginated", opts],
+    queryFn: async (): Promise<PaginatedResult<DriftEventRow>> => {
+      try {
+        let query = supabase
+          .from("drift_events")
+          .select("*", { count: "exact" });
+
+        if (opts.projectId) {
+          query = query.eq("project_id", opts.projectId);
+        }
+
+        if (opts.severity && opts.severity !== "all") {
+          query = query.eq("severity", opts.severity);
+        }
+
+        if (opts.search) {
+          const needle = opts.search.trim();
+          if (needle) {
+            query = query.or(`endpoint.ilike.%${needle}%,message.ilike.%${needle}%,instance_path.ilike.%${needle}%`);
+          }
+        }
+
+        query = query.order("created_at", { ascending: false });
+
+        const from = (opts.page - 1) * opts.pageSize;
+        const to = from + opts.pageSize - 1;
+        query = query.range(from, to);
+
+        const { data, error, count } = await query;
+
+        if (error) throw new Error(error.message);
+
+        const total = count ?? 0;
+        const totalPages = Math.max(1, Math.ceil(total / opts.pageSize));
+
+        return {
+          data: (data ?? []) as DriftEventRow[],
+          total,
+          page: opts.page,
+          pageSize: opts.pageSize,
+          totalPages,
+        };
+      } catch (error) {
+        trackError(error as Error, { query: 'paginatedEvents', opts });
         throw error;
       }
     },

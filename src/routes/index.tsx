@@ -1,13 +1,16 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useEffect, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 
 import { AppShell } from "@/components/app-shell";
-import { DriftTable } from "@/components/drift-table";
+import { DriftOverTimeChart, DriftByEndpointChart } from "@/components/drift-charts";
+import { PaginatedDriftTable } from "@/components/drift-table";
 import { TileSkeleton } from "@/components/skeletons";
 import { projectsQuery, recentEventsQuery, type DriftEventRow } from "@/lib/queries";
 import { listOperations } from "@/lib/openapi";
+import { supabase } from "@/integrations/supabase/client";
+import { LandingPage } from "@/components/landing-page";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -75,11 +78,38 @@ function summarise(events: DriftEventRow[]) {
 }
 
 function StreamPage() {
+  const [session, setSession] = useState<any>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setAuthLoading(false);
+    });
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+      setAuthLoading(false);
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
   const projects = useQuery(projectsQuery);
   const events = useQuery(recentEventsQuery(120));
 
   const stats = useMemo(() => summarise(events.data ?? []), [events.data]);
   const loading = events.isLoading || projects.isLoading;
+
+  if (authLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background">
+        <div className="size-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (!session) {
+    return <LandingPage />;
+  }
 
   return (
     <AppShell>
@@ -97,7 +127,7 @@ function StreamPage() {
         </div>
       </div>
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {loading ? (
           Array.from({ length: 4 }).map((_, index) => <TileSkeleton key={index} />)
         ) : (
@@ -128,7 +158,7 @@ function StreamPage() {
         )}
       </div>
 
-      <div className="mb-4 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+      <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
         {(projects.data ?? []).map((project) => {
           const operations = listOperations(project.openapi_spec).length;
           const open = (events.data ?? []).filter(
@@ -159,10 +189,15 @@ function StreamPage() {
         })}
       </div>
 
-      <DriftTable
-        events={events.data ?? []}
+      {(events.data ?? []).length > 0 && (
+        <div className="mb-4 grid gap-3 md:grid-cols-2">
+          <DriftOverTimeChart events={events.data!} />
+          <DriftByEndpointChart events={events.data!} />
+        </div>
+      )}
+
+      <PaginatedDriftTable
         projects={projects.data ?? []}
-        isLoading={loading}
         showProject
       />
     </AppShell>
