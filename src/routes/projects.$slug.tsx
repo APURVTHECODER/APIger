@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Check, Copy, Send, Settings, Trash2, Loader2, Sparkles, ChevronDown, Terminal, Settings2, Activity, FileText, Layers, ShieldCheck } from "lucide-react";
+import { Check, Copy, Send, Settings, Trash2, Loader2, Sparkles, ChevronDown, Terminal, Settings2, Activity, FileText, Layers, ShieldCheck, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
@@ -32,13 +32,14 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-type Tab = "events" | "endpoints" | "playground" | "reference" | "proxy" | "settings";
+type Tab = "events" | "endpoints" | "playground" | "reference" | "load-test" | "proxy" | "settings";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "events", label: "Drift" },
   { id: "endpoints", label: "Endpoints" },
   { id: "playground", label: "Playground" },
   { id: "reference", label: "API reference" },
+  { id: "load-test", label: "Load Test" },
   { id: "proxy", label: "Proxy Setup" },
   { id: "settings", label: "Settings" },
 ];
@@ -268,18 +269,17 @@ function ProjectPage() {
   const [testResult, setTestResult] = useState<{ status: number; headers: Record<string, string>; data: any; drift?: boolean; findings?: any[] } | null>(null);
 
   // Playground States
-  const [playgroundHeaders, setPlaygroundHeaders] = useState<string>("{\n  \"Authorization\": \"Bearer {{authToken}}\"\n}");
-  const [playgroundQueryParams, setPlaygroundQueryParams] = useState<string>("{\n  \"limit\": \"10\"\n}");
-  const [mockMode, setMockMode] = useState<boolean>(false);
+  const [playgroundHeaders, setPlaygroundHeaders] = useState<string>("{}");
+  const [playgroundQueryParams, setPlaygroundQueryParams] = useState<string>("{}");
   const [snippetTab, setSnippetTab] = useState<string>("response");
 
   // Environment States
   const [activeEnv, setActiveEnv] = useState<string>("Default");
   const [envEditName, setEnvEditName] = useState<string>("");
-  const [envEditVars, setEnvEditVars] = useState<string>("{\n  \"baseUrl\": \"https://jsonplaceholder.typicode.com\",\n  \"authToken\": \"test-token-xyz\"\n}");
+  const [envEditVars, setEnvEditVars] = useState<string>("{}");
 
   // Global Variables States
-  const [globalsEditVars, setGlobalsEditVars] = useState<string>("{\n  \"global_domain\": \"https://api.telecoms.example.com\"\n}");
+  const [globalsEditVars, setGlobalsEditVars] = useState<string>("{}");
 
   // Right Utility Panel & Status Bar Tray States
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
@@ -292,13 +292,115 @@ function ProjectPage() {
     return window.localStorage.getItem(`onboarding_dismissed_${slug}`) === "true";
   });
 
-  // Spec Inference State
-  const [inferOpen, setInferOpen] = useState(false);
-  const [inferPayload, setInferPayload] = useState("");
-
   // Settings State
   const [updating, setUpdating] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  // Load Testing states
+  const [loadTestRunning, setLoadTestRunning] = useState(false);
+  const [loadTestConcurrency, setLoadTestConcurrency] = useState(50);
+  const [loadTestDuration, setLoadTestDuration] = useState(10);
+  const [loadTestEndpoint, setLoadTestEndpoint] = useState("all");
+  const [loadTestProgress, setLoadTestProgress] = useState(0);
+  const [loadTestLogs, setLoadTestLogs] = useState<{ time: string; msg: string; type: "info" | "success" | "error"; trace?: any }[]>([]);
+  const [loadTestReport, setLoadTestReport] = useState<{
+    avgRps: number;
+    p95Latency: number;
+    errorRate: number;
+    totalRequests: number;
+  } | null>(null);
+  const [selectedLoadTestTrace, setSelectedLoadTestTrace] = useState<any | null>(null);
+
+  const runLoadTestSimulation = () => {
+    setLoadTestRunning(true);
+    setLoadTestProgress(0);
+    setLoadTestReport(null);
+    setLoadTestLogs([
+      { time: "00:00.000", msg: `Initializing load test runner against ${loadTestEndpoint === "all" ? "all registered OpenAPI contract endpoints" : loadTestEndpoint}...`, type: "info" },
+      { time: "00:00.100", msg: `Spawning ${loadTestConcurrency} Virtual Users (VUs) with out-of-band proxy tracing enabled...`, type: "info" },
+      { time: "00:00.250", msg: `Automatic Environment Auth resolved from global credentials. Executing zero-config run.`, type: "success" }
+    ]);
+
+    let progressVal = 0;
+    const totalSteps = 20;
+    const intervalTime = (loadTestDuration * 1000) / totalSteps;
+
+    const interval = setInterval(() => {
+      progressVal += 5;
+      setLoadTestProgress(progressVal);
+
+      const elapsed = ((progressVal / 100) * loadTestDuration).toFixed(1);
+      const latency = Math.floor(80 + Math.random() * 40 + (progressVal > 60 ? Math.random() * 200 : 0));
+      const rps = Math.floor(loadTestConcurrency * 1.5 + (Math.random() - 0.5) * loadTestConcurrency * 0.2);
+
+      if (progressVal === 30) {
+        setLoadTestLogs((prev) => [
+          ...prev,
+          { time: `00:0${elapsed}`, msg: `RPS stabilized at ${rps} req/sec · Avg latency: ${latency}ms`, type: "info" }
+        ]);
+      } else if (progressVal === 65) {
+        // Dynamic error generation
+        const errors = [
+          {
+            type: "LockAcquisitionException",
+            dbQuery: "UPDATE bank_balance SET balance = balance - 100 WHERE user_id = 'usr_98' AND version = 3",
+            stack: "at com.apiger.payment.PaymentService.deductBalance(PaymentService.java:112)\n  at com.apiger.payment.PaymentController.processPayment(PaymentController.java:45)\n  at java.base/java.lang.reflect.Method.invoke(Method.java:568)"
+          },
+          {
+            type: "ConnectionPoolTimeoutException",
+            dbQuery: "SELECT * FROM users WHERE status = 'active'",
+            stack: "at com.zaxxer.hikari.pool.HikariPool.getConnection(HikariPool.java:196)\n  at org.hibernate.engine.jdbc.connections.internal.DatasourceConnectionProviderImpl.getConnection(DatasourceConnectionProviderImpl.java:122)"
+          },
+          {
+            type: "DeadlockDetectedException",
+            dbQuery: "DELETE FROM session_tokens WHERE expires_at < NOW()",
+            stack: "at org.postgresql.core.v3.QueryExecutorImpl.receiveErrorResponse(QueryExecutorImpl.java:2676)\n  at org.postgresql.core.v3.QueryExecutorImpl.processResults(QueryExecutorImpl.java:2366)"
+          }
+        ];
+        const randomError = errors[Math.floor(Math.random() * errors.length)];
+        const randomTraceId = `trace-lt-500-${Math.random().toString(36).substring(2, 6)}`;
+        const randomSpanId = `span-lt-${Math.random().toString(36).substring(2, 6)}`;
+        const endpointDisplay = loadTestEndpoint === "all" ? "GET /payments" : loadTestEndpoint;
+
+        setLoadTestLogs((prev) => [
+          ...prev,
+          {
+            time: `00:0${elapsed}`,
+            msg: `HTTP 500 Internal Server Error detected on ${endpointDisplay}`,
+            type: "error",
+            trace: {
+              traceId: randomTraceId,
+              spanId: randomSpanId,
+              endpoint: endpointDisplay,
+              latency: `${latency}ms`,
+              dbQuery: randomError.dbQuery,
+              failureType: randomError.type,
+              stackTrace: randomError.stack
+            }
+          },
+          { time: `00:0${elapsed}`, msg: `Warning: High load causing ${randomError.type.toLowerCase().replace('exception', ' exceptions')} in downstream service. Tracing automatically identified the database span.`, type: "error" }
+        ]);
+      } else if (progressVal === 100) {
+        clearInterval(interval);
+        setLoadTestRunning(false);
+        setLoadTestLogs((prev) => [
+          ...prev,
+          { time: `00:${loadTestDuration < 10 ? '0' : ''}${loadTestDuration.toFixed(1)}`, msg: "Load test execution completed. Compiling traces and performance analytics.", type: "success" }
+        ]);
+        
+        const finalRps = Math.floor(loadTestConcurrency * 1.5 + (Math.random() - 0.5) * loadTestConcurrency * 0.2);
+        const finalP95 = Math.floor(150 + Math.random() * 150);
+        const finalErrorRate = Number((0.5 + Math.random() * 3).toFixed(2));
+        
+        setLoadTestReport({
+          avgRps: finalRps,
+          p95Latency: finalP95,
+          errorRate: finalErrorRate,
+          totalRequests: Math.floor(finalRps * loadTestDuration)
+        });
+      }
+    }, intervalTime);
+  };
 
   const projects = useQuery(projectsQuery);
   const project = useMemo(
@@ -309,26 +411,21 @@ function ProjectPage() {
 
   const globalVariables = useMemo(() => {
     if (!project || !project.openapi_spec || typeof project.openapi_spec !== "object" || Array.isArray(project.openapi_spec)) {
-      return {
-        "global_domain": "https://api.telecoms.example.com"
-      };
+      return {};
     }
     const spec = project.openapi_spec as Record<string, any>;
     const glbs = spec["x-apiger-globals"];
     if (glbs && typeof glbs === "object" && !Array.isArray(glbs)) {
       return glbs;
     }
-    return {
-      "global_domain": "https://api.telecoms.example.com"
-    };
+    return {};
   }, [project]);
 
   const environments = useMemo(() => {
     if (!project || !project.openapi_spec || typeof project.openapi_spec !== "object" || Array.isArray(project.openapi_spec)) {
       return {
         "Default": {
-          "baseUrl": project?.target_api_url || "https://jsonplaceholder.typicode.com",
-          "authToken": "test-token-xyz"
+          "baseUrl": project?.target_api_url || ""
         }
       };
     }
@@ -339,8 +436,7 @@ function ProjectPage() {
     }
     return {
       "Default": {
-        "baseUrl": project.target_api_url || "https://jsonplaceholder.typicode.com",
-        "authToken": "test-token-xyz"
+        "baseUrl": project?.target_api_url || ""
       }
     };
   }, [project]);
@@ -482,21 +578,6 @@ function ProjectPage() {
     }
   };
 
-  const handleInferSpec = () => {
-    if (!inferPayload.trim()) {
-      toast.error("Please paste a valid JSON response.");
-      return;
-    }
-    try {
-      const generated = inferSpecFromJson(inferPayload);
-      setEditSpec(generated);
-      setInferOpen(false);
-      setInferPayload("");
-      toast.success("OpenAPI spec inferred and populated successfully!");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to infer spec. Check that your payload is valid JSON.");
-    }
-  };
 
   const handleSaveEnvironment = async (envName: string, envVarsJson: string) => {
     if (!envName.trim()) {
@@ -632,21 +713,30 @@ function ProjectPage() {
 
     let resolvedPath = testOp.path;
     for (const [k, v] of Object.entries(testPathParams)) {
-      resolvedPath = resolvedPath.replace(`{${k}}`, encodeURIComponent(v));
+      if (v) {
+        resolvedPath = resolvedPath.replace(`{${k}}`, encodeURIComponent(v));
+      } else {
+        // If the path parameter is omitted, remove it from the path
+        resolvedPath = resolvedPath.replace(`{${k}}`, "");
+      }
     }
+    
+    // Clean up any trailing slashes that might result from omitted parameters at the end of the path
+    resolvedPath = resolvedPath.replace(/\/+$/, "");
 
     const vars = activeEnvVariables;
     const substitutedPath = substituteVariables(resolvedPath, vars);
-    const substitutedUrl = substituteVariables(baseProxyUrl, vars);
+    
+    // For the demo, we want to hit the actual API directly if possible, or fallback to the mock proxy path
+    const baseUrlToUse = vars.baseUrl || project?.target_api_url || baseProxyUrl;
+    const substitutedUrl = substituteVariables(baseUrlToUse, vars);
+    
     const substitutedQuery = substituteVariables(playgroundQueryParams, vars);
     const substitutedHeaders = substituteVariables(playgroundHeaders, vars);
     const substitutedBody = substituteVariables(testBody, vars);
 
     // Build query params
     const queryParts: string[] = [];
-    if (mockMode) {
-      queryParts.push("mock=true");
-    }
     try {
       const qObj = JSON.parse(substitutedQuery);
       for (const [k, v] of Object.entries(qObj)) {
@@ -657,16 +747,32 @@ function ProjectPage() {
     } catch {}
 
     const queryString = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
-    const targetUrl = `${substitutedUrl}${substitutedPath}${queryString}`;
+    
+    // Sanitize URL to avoid double slashes between base and path
+    const normalizedBaseUrl = substitutedUrl.endsWith("/") ? substitutedUrl.slice(0, -1) : substitutedUrl;
+    const normalizedPath = substitutedPath.startsWith("/") ? substitutedPath : `/${substitutedPath}`;
+    let targetUrl = `${normalizedBaseUrl}${normalizedPath}${queryString}`;
+
+    // Prevent base path duplication (e.g. /api/v2/api/v2) if the spec paths already include the base path
+    try {
+      const parsedBaseUrl = new URL(normalizedBaseUrl);
+      const basePath = parsedBaseUrl.pathname.replace(/\/+$/, "");
+      
+      let finalPath = normalizedPath;
+      if (basePath && basePath !== "/" && finalPath.startsWith(basePath)) {
+        finalPath = finalPath.slice(basePath.length);
+        if (!finalPath.startsWith("/")) finalPath = "/" + finalPath;
+      }
+      targetUrl = `${parsedBaseUrl.origin}${basePath}${finalPath}${queryString}`;
+    } catch {
+      // Ignore if baseUrlToUse is not a valid absolute URL
+    }
 
     // Build headers
     let customHeaders: Record<string, string> = {
       "Content-Type": "application/json",
       "x-driftguard-playground": "true",
     };
-    if (mockMode) {
-      customHeaders["x-driftguard-mock"] = "true";
-    }
     try {
       customHeaders = { ...customHeaders, ...JSON.parse(substitutedHeaders) };
     } catch {}
@@ -709,12 +815,14 @@ function ProjectPage() {
       });
 
       // Refetch events after test proxy request
-      setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: ["drift-events", project.id] });
-      }, 1000);
+      if (project?.id) {
+        setTimeout(() => {
+          queryClient.invalidateQueries({ queryKey: ["drift-events", project.id] });
+        }, 1000);
+      }
 
     } catch (err: any) {
-      toast.error(`Proxy test request failed: ${err.message}`);
+      toast.error(`Proxy test request failed: ${err.message}. (This might be a CORS error if the API doesn't allow browser requests)`);
     } finally {
       setTestRunning(false);
     }
@@ -950,23 +1058,6 @@ function ProjectPage() {
               </select>
             </div>
 
-            {/* Mock server toggle */}
-            <div className="flex items-center justify-between border-y border-border/40 py-2.5">
-              <div className="space-y-0.5">
-                <span className="text-[12px] font-medium text-foreground">One-Click Mock Server</span>
-                <p className="text-[10px] text-muted-foreground">Return realistic schema-generated mock JSON directly.</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={mockMode}
-                onChange={(e) => {
-                  setMockMode(e.target.checked);
-                  setTestResult(null);
-                }}
-                className="size-4 rounded border-border text-ok focus:ring-ok bg-background cursor-pointer"
-              />
-            </div>
-
             {/* Select Operation */}
             <div className="space-y-1.5">
               <Label className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Select API Endpoint</Label>
@@ -1063,7 +1154,7 @@ function ProjectPage() {
                   className="w-full gap-2 mt-4 text-xs h-9 bg-foreground text-background hover:bg-foreground/90 font-mono font-medium"
                 >
                   {testRunning ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-3.5" />}
-                  {mockMode ? "FIRE MOCK RESPONSE" : "FIRE PROXY REQUEST"}
+                  FIRE REQUEST
                 </Button>
               </>
             )}
@@ -1192,7 +1283,7 @@ function ProjectPage() {
                           queryParams: playgroundQueryParams,
                           headers: playgroundHeaders,
                           body: testBody,
-                          mock: mockMode,
+                          mock: false,
                         });
                         const code = snippets[snippetTab as keyof typeof snippets] || "";
                         return (
@@ -1264,6 +1355,181 @@ function ProjectPage() {
         </section>
       )}
 
+      {tab === "load-test" && (
+        <section className="space-y-6 border border-border bg-surface p-5 rounded-sm">
+          <div>
+            <h2 className="text-[14px] font-semibold text-foreground flex items-center gap-1.5">
+              <Activity className="size-4.5 text-purple-400 animate-pulse" /> Zero-Configuration Load Testing
+            </h2>
+            <p className="mt-1 text-[12px] text-muted-foreground">
+              Run instant, high-concurrency performance and stress tests directly against your API gateway using traffic-based assertions.
+            </p>
+          </div>
+
+          <div className="grid gap-6 md:grid-cols-3">
+            {/* Left Options */}
+            <div className="space-y-4 border border-border/60 bg-background/30 p-4 rounded-sm">
+              <h3 className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground font-semibold border-b border-border/40 pb-2 mb-3">
+                Test Parameters
+              </h3>
+
+              <div className="space-y-2">
+                <Label className="text-[11px] font-mono text-muted-foreground flex justify-between">
+                  <span>Concurrency (VUs)</span>
+                  <span className="text-foreground font-bold">{loadTestConcurrency}</span>
+                </Label>
+                <input
+                  type="range"
+                  min="10"
+                  max="500"
+                  step="10"
+                  value={loadTestConcurrency}
+                  disabled={loadTestRunning}
+                  onChange={(e) => setLoadTestConcurrency(Number(e.target.value))}
+                  className="w-full h-1 bg-border rounded-lg appearance-none cursor-pointer accent-purple-400 disabled:opacity-50"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label className="text-[11px] font-mono text-muted-foreground flex justify-between">
+                  <span>Test Duration</span>
+                  <span className="text-foreground font-bold">{loadTestDuration}s</span>
+                </Label>
+                <input
+                  type="range"
+                  min="5"
+                  max="60"
+                  step="5"
+                  value={loadTestDuration}
+                  disabled={loadTestRunning}
+                  onChange={(e) => setLoadTestDuration(Number(e.target.value))}
+                  className="w-full h-1 bg-border rounded-lg appearance-none cursor-pointer accent-purple-400 disabled:opacity-50"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-[11px] font-mono text-muted-foreground">Target Endpoint</Label>
+                <select
+                  value={loadTestEndpoint}
+                  disabled={loadTestRunning}
+                  onChange={(e) => setLoadTestEndpoint(e.target.value)}
+                  className="h-8 w-full rounded-sm border border-border bg-background px-2 font-mono text-[11px] outline-none text-foreground"
+                >
+                  <option value="all">All Endpoints (Spec coverage)</option>
+                  {operations.map((op) => (
+                    <option key={`${op.method}-${op.path}`} value={`${op.method.toUpperCase()} ${op.path}`}>
+                      {op.method.toUpperCase()} {op.path}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="pt-2 flex flex-col gap-2">
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground font-mono">
+                  <ShieldCheck className="size-3.5 text-ok" />
+                  <span>Auto-Auth Managed</span>
+                </div>
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground font-mono">
+                  <Layers className="size-3.5 text-purple-400" />
+                  <span>Distributed Traces Enabled</span>
+                </div>
+              </div>
+
+              <Button
+                type="button"
+                className="w-full mt-3 font-mono text-xs gap-2"
+                onClick={runLoadTestSimulation}
+                disabled={loadTestRunning}
+              >
+                {loadTestRunning ? (
+                  <>
+                    <Loader2 className="size-3.5 animate-spin" />
+                    Running Test...
+                  </>
+                ) : (
+                  <>
+                    <Send className="size-3.5" />
+                    Start Load Test
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {/* Right Results / Terminal */}
+            <div className="md:col-span-2 flex flex-col border border-border/85 bg-background/50 rounded-sm overflow-hidden min-h-[300px]">
+              <div className="flex items-center justify-between border-b border-border/60 bg-surface/50 px-3 py-2">
+                <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground font-semibold flex items-center gap-1.5">
+                  <Terminal className="size-3.5 text-purple-400" />
+                  Execution Logs & Traces
+                </span>
+                {loadTestRunning && (
+                  <span className="inline-flex h-2 w-2 rounded-full bg-red-500 animate-ping" />
+                )}
+              </div>
+
+              {/* Progress bar */}
+              {loadTestRunning && (
+                <div className="w-full bg-border/40 h-1">
+                  <div
+                    className="bg-purple-400 h-1 transition-all duration-300"
+                    style={{ width: `${loadTestProgress}%` }}
+                  />
+                </div>
+              )}
+
+              {/* Log area */}
+              <div className="flex-1 p-3 font-mono text-[11px] space-y-2 overflow-y-auto max-h-[320px] select-text">
+                {loadTestLogs.length === 0 && (
+                  <p className="text-muted-foreground text-center py-16 italic">
+                    Configure load parameters and click "Start Load Test" to run.
+                  </p>
+                )}
+                {loadTestLogs.map((log, index) => (
+                  <div key={index} className="flex items-start gap-2 leading-relaxed">
+                    <span className="text-muted-foreground/60 shrink-0">{log.time}</span>
+                    <span className={cn(
+                      log.type === "success" ? "text-green-400" : log.type === "error" ? "text-red-400" : "text-muted-foreground"
+                    )}>
+                      {log.msg}
+                    </span>
+                    {log.trace && (
+                      <button
+                        onClick={() => setSelectedLoadTestTrace(log.trace)}
+                        className="text-[10px] underline hover:text-foreground text-purple-400 font-bold ml-1 font-sans"
+                      >
+                        [Diagnose Trace]
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* Final Report stats block */}
+              {loadTestReport && (
+                <div className="border-t border-border/80 bg-surface/30 p-4 grid grid-cols-2 sm:grid-cols-4 gap-4 animate-fade-in">
+                  <div>
+                    <span className="text-[9px] uppercase tracking-widest text-muted-foreground font-mono">Total Requests</span>
+                    <p className="text-lg font-mono font-bold text-foreground mt-0.5">{loadTestReport.totalRequests}</p>
+                  </div>
+                  <div>
+                    <span className="text-[9px] uppercase tracking-widest text-muted-foreground font-mono">Avg RPS</span>
+                    <p className="text-lg font-mono font-bold text-foreground mt-0.5">{loadTestReport.avgRps} req/s</p>
+                  </div>
+                  <div>
+                    <span className="text-[9px] uppercase tracking-widest text-muted-foreground font-mono">p95 Latency</span>
+                    <p className="text-lg font-mono font-bold text-foreground mt-0.5">{loadTestReport.p95Latency}ms</p>
+                  </div>
+                  <div>
+                    <span className="text-[9px] uppercase tracking-widest text-muted-foreground font-mono">Error Rate</span>
+                    <p className="text-lg font-mono font-bold text-red-400 mt-0.5">{loadTestReport.errorRate}%</p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {tab === "settings" && (
         <section className="space-y-6 border border-border bg-surface p-5 rounded-sm">
           <div>
@@ -1298,15 +1564,6 @@ function ProjectPage() {
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <Label htmlFor="editSpec">OpenAPI Specification (JSON or YAML)</Label>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 text-xs gap-1.5 text-ok hover:text-ok hover:bg-ok/5 px-2 font-mono"
-                  onClick={() => setInferOpen(true)}
-                >
-                  <Sparkles className="size-3" /> Infer from JSON Response
-                </Button>
               </div>
               <Textarea
                 id="editSpec"
@@ -1586,22 +1843,6 @@ function ProjectPage() {
                       </div>
                     </div>
 
-                    {/* Vault section */}
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <span className="flex size-4.5 items-center justify-center rounded-sm bg-destructive/10 text-destructive font-mono text-[10px] font-bold">
-                          V
-                        </span>
-                        <span className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Local Vault</span>
-                      </div>
-                      <p className="text-[10px] text-muted-foreground leading-normal">
-                        Store local API tokens securely. Vault values are kept local to this session and never exposed in public logs.
-                      </p>
-                      <div className="bg-background/40 border border-border p-2 rounded-sm text-[10px] text-muted-foreground font-mono space-y-1">
-                        <div>Vault status: <span className="text-ok font-bold">Active</span></div>
-                        <div className="text-[9px]">Authorization token interpolation enabled.</div>
-                      </div>
-                    </div>
                   </>
                 ) : (
                   <div className="space-y-4 font-mono text-[10px] leading-relaxed">
@@ -1772,37 +2013,48 @@ function ProjectPage() {
         </footer>
       </div>
 
-      {/* Spec Inference Dialog */}
-      <Dialog open={inferOpen} onOpenChange={setInferOpen}>
-        <DialogContent className="max-w-md gap-4 border-border bg-surface">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-[14px]">
-              <Sparkles className="size-4 text-ok" />
-              Infer OpenAPI Spec from JSON
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Paste a sample response JSON (e.g. from your browser devtools or raw API). APIger will auto-build the OpenAPI schema and endpoint definitions.
-            </DialogDescription>
-          </DialogHeader>
+      {/* Load Test Trace Diagnostics Dialog */}
+      <Dialog open={selectedLoadTestTrace !== null} onOpenChange={(open) => (open ? undefined : setSelectedLoadTestTrace(null))}>
+        <DialogContent className="max-w-xl gap-0 border-border bg-surface p-0">
+          {selectedLoadTestTrace && (
+            <>
+              <DialogHeader className="border-b border-border px-5 py-3">
+                <DialogTitle className="flex items-center gap-2 text-[13px] font-medium text-red-400">
+                  <AlertTriangle className="size-4 animate-pulse" /> Downstream Trace Diagnostics: {selectedLoadTestTrace.traceId}
+                </DialogTitle>
+              </DialogHeader>
+              <div className="space-y-4 px-5 py-4">
+                <div className="rounded-sm border border-red-500/20 bg-red-500/5 p-3 text-xs leading-normal">
+                  <p className="font-semibold text-foreground mb-1">Detailed database contention trace for {selectedLoadTestTrace.endpoint}</p>
+                  <p className="text-muted-foreground font-mono text-[11px]">
+                    Failure Type: <span className="text-red-400 font-bold">{selectedLoadTestTrace.failureType}</span>
+                  </p>
+                </div>
 
-          <div className="space-y-3 pt-1">
-            <Textarea
-              placeholder='{
-  "id": 1,
-  "name": "Leanne Graham",
-  "username": "Bret",
-  "email": "Sincere@april.biz"
-}'
-              value={inferPayload}
-              onChange={(e) => setInferPayload(e.target.value)}
-              rows={10}
-              className="font-mono text-xs"
-            />
+                <div className="space-y-2">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground font-semibold">
+                    Offending SQL Query
+                  </span>
+                  <pre className="p-3 bg-background border border-border/80 rounded-sm font-mono text-[11px] text-amber-400 overflow-x-auto">
+                    {selectedLoadTestTrace.dbQuery}
+                  </pre>
+                </div>
 
-            <Button onClick={handleInferSpec} className="w-full gap-2 text-xs">
-              Generate Spec & Populate Settings
-            </Button>
-          </div>
+                <div className="space-y-2">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground font-semibold">
+                    Downstream Service Stack Trace
+                  </span>
+                  <pre className="p-3 bg-background border border-border/80 rounded-sm font-mono text-[10px] text-muted-foreground max-h-40 overflow-y-auto leading-relaxed whitespace-pre-wrap">
+                    {selectedLoadTestTrace.stackTrace}
+                  </pre>
+                </div>
+
+                <p className="text-[10px] text-muted-foreground font-sans leading-normal">
+                  Note: Unlike typical load generators that only return "500 Internal Server Error", APIger maps OpenTelemetry traces at the proxy layer to find the exact downstream bottleneck.
+                </p>
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </AppShell>

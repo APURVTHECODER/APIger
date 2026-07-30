@@ -155,7 +155,6 @@ async function handle({
   }
 
   const incoming = new URL(request.url);
-  const isMock = incoming.searchParams.get("mock") === "true" || request.headers.get("x-driftguard-mock") === "true";
 
   // Extract path suffix directly from incoming URL pathname
   const prefix = `/api/public/proxy/${parsed.data.projectId}`;
@@ -164,47 +163,6 @@ async function handle({
     : "";
   const suffix = rawSuffix.replace(/^\/+/, "");
   const requestPath = suffix ? `/${suffix}` : "/";
-
-  // 1. Check Mock Mode
-  if (isMock) {
-    const { matchSpecPath, responseSchemaFor, generateMockData } = await import("@/lib/openapi");
-    const specPath = matchSpecPath(project.openapi_spec, requestPath);
-    const mockStatusCode = Number(incoming.searchParams.get("status") || "200");
-    
-    let mockPayload: any = null;
-    let schemaFound = false;
-
-    if (specPath) {
-      const schema = responseSchemaFor(project.openapi_spec, specPath, request.method, mockStatusCode);
-      if (schema) {
-        const components = typeof project.openapi_spec === "object" && project.openapi_spec !== null && !Array.isArray(project.openapi_spec)
-          ? (project.openapi_spec as any).components
-          : undefined;
-        mockPayload = generateMockData(schema, components);
-        schemaFound = true;
-      }
-    }
-
-    if (!schemaFound) {
-      // Fallback response with warning
-      mockPayload = {
-        message: "Auto-generated mock. No exact schema found for this endpoint in your spec.",
-        method: request.method,
-        path: requestPath,
-        status: mockStatusCode,
-      };
-    }
-
-    return Response.json(mockPayload, {
-      status: mockStatusCode,
-      headers: {
-        "x-driftguard-mocked": "true",
-        "x-driftguard-project": project.id,
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Headers": "*",
-      }
-    });
-  }
 
   const base = project.target_api_url.replace(/\/+$/, "");
   const upstreamUrl = suffix

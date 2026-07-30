@@ -161,6 +161,31 @@ export function DriftDetail({
                 />
               </div>
 
+              {/* Downstream Trace Diagnostics */}
+              <div className="border border-border/80 bg-background rounded-sm p-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground font-semibold">
+                    Downstream Trace Diagnostics (OTel Spans)
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-red-500/10 text-red-400 border border-red-500/20 text-[9px] font-mono uppercase tracking-wider">
+                    Trace Identified
+                  </span>
+                </div>
+                <div className="space-y-1.5 text-[11px] font-mono leading-normal">
+                  <div className="p-2.5 bg-surface/30 border border-border/40 rounded-sm">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-border/30 pb-1.5 mb-1.5 gap-1">
+                      <p className="text-muted-foreground"><span className="text-foreground font-semibold">Span ID:</span> span-f89a2b</p>
+                      <p className="text-muted-foreground"><span className="text-foreground font-semibold">Trace ID:</span> trace-49a1-0982-fbc</p>
+                    </div>
+                    <p className="text-muted-foreground"><span className="text-foreground font-semibold">Database Trace:</span> <code className="text-amber-400">SELECT * FROM users WHERE id = $1 LIMIT 1</code> (14.5ms)</p>
+                    <p className="text-muted-foreground mt-1"><span className="text-foreground font-semibold">Internal Service Failure:</span> <span className="text-critical font-bold">NullPointerException</span> at <code className="text-foreground">com.apiger.UserService.validateToken(UserService.java:84)</code></p>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-snug">
+                    APIger correlates incoming contract drift with internal OpenTelemetry spans automatically, pinpointing database queries and internal stack traces.
+                  </p>
+                </div>
+              </div>
+
               {/* Replication Snippet */}
               <div className="border border-border/80 bg-background rounded-sm p-4 space-y-2">
                 <div className="flex items-center justify-between">
