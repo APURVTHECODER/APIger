@@ -1,7 +1,7 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useEffect, useState } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Sparkles, Clock, Activity, FileText, CheckCircle2, AlertTriangle, Layers, ShieldCheck, Terminal } from "lucide-react";
 
 import { AppShell } from "@/components/app-shell";
 import { DriftOverTimeChart, DriftByEndpointChart } from "@/components/drift-charts";
@@ -11,6 +11,7 @@ import { projectsQuery, recentEventsQuery, type DriftEventRow } from "@/lib/quer
 import { listOperations } from "@/lib/openapi";
 import { supabase } from "@/integrations/supabase/client";
 import { LandingPage } from "@/components/landing-page";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -80,6 +81,7 @@ function summarise(events: DriftEventRow[]) {
 function StreamPage() {
   const [session, setSession] = useState<any>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const navigate = useNavigate();
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
@@ -99,6 +101,79 @@ function StreamPage() {
   const stats = useMemo(() => summarise(events.data ?? []), [events.data]);
   const loading = events.isLoading || projects.isLoading;
 
+  const userName = useMemo(() => {
+    const email = session?.user?.email || "Developer";
+    const name = email.split("@")[0];
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }, [session]);
+
+  const greeting = useMemo(() => {
+    const hour = new Date().getHours();
+    if (hour < 12) return "Good Morning";
+    if (hour < 18) return "Good Afternoon";
+    return "Good Evening";
+  }, []);
+
+  const totalEndpointsCount = useMemo(() => {
+    if (!projects.data) return 0;
+    let count = 0;
+    projects.data.forEach((p) => {
+      count += listOperations(p.openapi_spec).length;
+    });
+    return count;
+  }, [projects.data]);
+
+  const uptimeTicks = useMemo(() => {
+    const list = Array.from({ length: 24 }).map(() => true);
+    if (!events.data || events.data.length === 0) return list;
+    const last24 = events.data.slice(0, 24);
+    last24.forEach((ev, idx) => {
+      if (ev.severity === "high" || ev.severity === "medium") {
+        list[23 - idx] = false;
+      }
+    });
+    return list;
+  }, [events.data]);
+
+  const compliancePercentage = useMemo(() => {
+    if (!events.data || events.data.length === 0) return "100%";
+    const drifts = events.data.filter(e => e.severity === "high" || e.severity === "medium").length;
+    const percentage = ((events.data.length - drifts) / events.data.length) * 100;
+    return `${percentage.toFixed(2)}%`;
+  }, [events.data]);
+
+  const changelog = useMemo(() => {
+    const items: { date: Date; type: "project" | "drift"; title: string; subtitle: string; author: string }[] = [];
+    
+    if (projects.data) {
+      projects.data.forEach((p) => {
+        items.push({
+          date: new Date(p.created_at || Date.now()),
+          type: "project",
+          title: `Project: ${p.name}`,
+          subtitle: `Connected to ${p.target_api_url.replace(/^https?:\/\//, "")}`,
+          author: userName,
+        });
+      });
+    }
+
+    if (events.data) {
+      events.data.slice(0, 5).forEach((e) => {
+        items.push({
+          date: new Date(e.created_at),
+          type: "drift",
+          title: `Contract Check: ${e.method.toUpperCase()} ${e.endpoint}`,
+          subtitle: e.severity === "high" || e.severity === "medium" 
+            ? `Drift detected: ${e.message.slice(0, 45)}...`
+            : "Verification passed, schema compliant.",
+          author: "Validator Agent",
+        });
+      });
+    }
+
+    return items.sort((a, b) => b.date.getTime() - a.date.getTime()).slice(0, 6);
+  }, [projects.data, events.data, userName]);
+
   if (authLoading) {
     return (
       <div className="flex h-screen items-center justify-center bg-background">
@@ -113,93 +188,198 @@ function StreamPage() {
 
   return (
     <AppShell>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-[15px] font-semibold tracking-tight">Drift stream</h1>
-          <p className="mt-1 text-[13px] text-muted-foreground">
-            Response payloads validated against the OpenAPI contract, out of band from the
-            proxied request.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-          <span className="size-1.5 rounded-full bg-ok" />
-          proxy healthy · validation detached
+      {/* ── Hero Greeting Card ── */}
+      <div
+        style={{ background: "linear-gradient(135deg, rgba(34,197,94,0.08) 0%, transparent 60%)" }}
+        className="mb-6 border border-border bg-surface rounded-sm p-5"
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          {/* Left: greeting + status */}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 mb-1">
+              <Sparkles className="size-4 text-ok shrink-0" />
+              <h1 className="text-base font-bold tracking-tight text-foreground truncate">
+                {greeting}, {userName}
+              </h1>
+            </div>
+            <p className="text-[12px] text-muted-foreground mb-3 max-w-lg leading-relaxed">
+              API contract compliance stream — validated out-of-band from your proxy traffic.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1.5 border rounded-sm px-2 py-0.5 font-mono text-[10px] font-bold",
+                  stats.high > 0
+                    ? "border-red-500/30 bg-red-500/10 text-red-400"
+                    : "border-green-500/30 bg-green-500/10 text-green-400"
+                )}
+              >
+                {stats.high > 0
+                  ? <><AlertTriangle className="size-3" /> Attention Required</>
+                  : <><CheckCircle2 className="size-3" /> APIs Healthy</>}
+              </span>
+              <span className="inline-flex items-center gap-1 border border-border/60 bg-background/60 rounded-sm px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                Compliance: <strong className="text-foreground ml-1">{compliancePercentage}</strong>
+              </span>
+            </div>
+          </div>
+
+          {/* Right: uptime ticks */}
+          <div className="shrink-0 border border-border/60 bg-background/40 rounded-sm p-3">
+            <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground mb-2">
+              Last 24 checks
+            </p>
+            <div className="flex items-end gap-[3px]" style={{ height: 24 }}>
+              {uptimeTicks.map((healthy, i) => (
+                <div
+                  key={i}
+                  title={healthy ? "Compliant" : "Drift Detected"}
+                  className={cn("w-1.5 rounded-[2px]", healthy ? "bg-green-500" : "bg-red-500")}
+                  style={{ height: healthy ? "100%" : "60%" }}
+                />
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        {loading ? (
-          Array.from({ length: 4 }).map((_, index) => <TileSkeleton key={index} />)
-        ) : (
-          <>
-            <Tile
-              label="Drift · 24h"
-              value={String(stats.last24h)}
-              hint="events written by background workers"
-              tone={stats.last24h > 0 ? "warn" : "ok"}
-            />
-            <Tile
-              label="High severity"
-              value={String(stats.high)}
-              hint="type, enum and required-field breaks"
-              tone={stats.high > 0 ? "critical" : "ok"}
-            />
-            <Tile
-              label="Endpoints affected"
-              value={String(stats.endpoints)}
-              hint="distinct method + path pairs"
-            />
-            <Tile
-              label="Upstream p95"
-              value={stats.p95 === null ? "—" : `${stats.p95}ms`}
-              hint="measured at the proxy boundary"
-            />
-          </>
-        )}
-      </div>
+      {/* ── Main split: left content + right changelog ── */}
+      <div className="flex flex-col gap-6 xl:flex-row xl:items-start">
 
-      <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {(projects.data ?? []).map((project) => {
-          const operations = listOperations(project.openapi_spec).length;
-          const open = (events.data ?? []).filter(
-            (event) => event.project_id === project.id,
-          ).length;
-          return (
-            <Link
-              key={project.id}
-              to="/projects/$slug"
-              params={{ slug: project.slug }}
-              className="group border border-border bg-surface p-4 transition-colors hover:border-border-strong"
-            >
-              <div className="flex items-start justify-between">
-                <div>
-                  <p className="text-[13px] font-medium">{project.name}</p>
-                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">
-                    {project.target_api_url}
+        {/* ── LEFT COLUMN ── */}
+        <div className="flex-1 min-w-0 space-y-6">
+
+          {/* Projects grid */}
+          <div>
+            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              Monitored API Proxies ({projects.data?.length ?? 0})
+            </h2>
+            <div className="grid gap-3 grid-cols-1 sm:grid-cols-2">
+              {loading
+                ? Array.from({ length: 2 }).map((_, i) => <TileSkeleton key={i} />)
+                : (projects.data ?? []).map((project) => {
+                    const ops = listOperations(project.openapi_spec).length;
+                    const drifts = (events.data ?? []).filter(
+                      (ev) => ev.project_id === project.id,
+                    ).length;
+                    return (
+                      <Link
+                        key={project.id}
+                        to="/projects/$slug"
+                        params={{ slug: project.slug }}
+                        className="group flex flex-col justify-between border border-border bg-surface rounded-sm p-4 transition-colors hover:border-border-strong"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-semibold text-foreground group-hover:text-ok transition-colors truncate">
+                              {project.name}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[10px] text-muted-foreground truncate">
+                              {project.target_api_url}
+                            </p>
+                          </div>
+                          <ArrowUpRight className="size-3.5 text-muted-foreground group-hover:text-foreground transition-colors shrink-0 mt-0.5" />
+                        </div>
+                        <div className="mt-3 pt-3 border-t border-border/40 flex items-center justify-between">
+                          <span className="font-mono text-[10px] text-muted-foreground">{ops} endpoints</span>
+                          <span
+                            className={cn(
+                              "font-mono text-[9px] font-bold uppercase px-1.5 py-px rounded-sm border",
+                              drifts > 0
+                                ? "text-red-400 border-red-500/30 bg-red-500/10"
+                                : "text-green-400 border-green-500/30 bg-green-500/10",
+                            )}
+                          >
+                            {drifts > 0 ? `${drifts} drifts` : "verified"}
+                          </span>
+                        </div>
+                      </Link>
+                    );
+                  })}
+            </div>
+          </div>
+
+          {/* Metrics row */}
+          <div className="grid gap-3 grid-cols-1 sm:grid-cols-3">
+            {loading
+              ? Array.from({ length: 3 }).map((_, i) => <TileSkeleton key={i} />)
+              : (
+                <>
+                  <div className="border border-border bg-surface rounded-sm p-4">
+                    <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">Endpoints tracked</p>
+                    <p className="mt-2 font-mono text-2xl font-bold text-foreground">{totalEndpointsCount}</p>
+                    <p className="mt-1 text-[10px] text-muted-foreground">across all spec contracts</p>
+                  </div>
+                  <div className="border border-border bg-surface rounded-sm p-4">
+                    <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">Drift events · 24h</p>
+                    <p className={cn("mt-2 font-mono text-2xl font-bold", stats.last24h > 0 ? "text-red-400" : "text-green-400")}>
+                      {stats.last24h}
+                    </p>
+                    <p className="mt-1 text-[10px] text-muted-foreground">contract violations logged</p>
+                  </div>
+                  <div className="border border-border bg-surface rounded-sm p-4">
+                    <p className="font-mono text-[9px] uppercase tracking-widest text-muted-foreground">Latency p95</p>
+                    <p className="mt-2 font-mono text-2xl font-bold text-foreground">
+                      {stats.p95 === null ? "—" : `${stats.p95}ms`}
+                    </p>
+                    <p className="mt-1 text-[10px] text-muted-foreground">at proxy boundary</p>
+                  </div>
+                </>
+              )}
+          </div>
+
+          {/* Charts — only when there is data */}
+          {!events.isLoading && (events.data?.length ?? 0) > 0 && (
+            <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
+              <div className="border border-border bg-surface rounded-sm p-4">
+                <DriftOverTimeChart events={events.data!} />
+              </div>
+              <div className="border border-border bg-surface rounded-sm p-4">
+                <DriftByEndpointChart events={events.data!} />
+              </div>
+            </div>
+          )}
+
+          {/* Live drift table */}
+          <div>
+            <h2 className="mb-3 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              Live Validation Stream
+            </h2>
+            <PaginatedDriftTable projects={projects.data ?? []} showProject />
+          </div>
+        </div>
+
+        {/* ── RIGHT COLUMN: Changelog ── */}
+        <div className="w-full xl:w-72 shrink-0 border border-border bg-surface rounded-sm p-4">
+          <h2 className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground mb-4 pb-2 border-b border-border/60">
+            <Clock className="size-3.5" />
+            Workspace Changelog
+          </h2>
+
+          {changelog.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground italic">No recent activity.</p>
+          ) : (
+            <div className="relative pl-4 space-y-4" style={{ borderLeft: "1px solid var(--border)" }}>
+              {changelog.map((item, idx) => (
+                <div key={idx} className="relative text-xs">
+                  <span
+                    className={cn(
+                      "absolute -left-[18px] top-1 size-2 rounded-full border border-background",
+                      item.type === "project" ? "bg-green-500" : "bg-blue-500"
+                    )}
+                  />
+                  <p className="font-mono text-[9px] text-muted-foreground mb-0.5">
+                    {item.date.toLocaleDateString()} {item.date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </p>
+                  <p className="font-semibold text-foreground leading-snug">{item.title}</p>
+                  <p className="text-[10px] text-muted-foreground leading-snug mt-0.5">{item.subtitle}</p>
+                  <p className="font-mono text-[9px] text-muted-foreground mt-1">by {item.author}</p>
                 </div>
-                <ArrowUpRight className="size-3.5 text-muted-foreground transition-colors group-hover:text-foreground" />
-              </div>
-              <div className="mt-4 flex items-center gap-4 font-mono text-[11px] text-muted-foreground tabular">
-                <span>{operations} operations</span>
-                <span className={open > 0 ? "text-critical" : "text-ok"}>{open} drift</span>
-              </div>
-            </Link>
-          );
-        })}
-      </div>
-
-      {(events.data ?? []).length > 0 && (
-        <div className="mb-4 grid gap-3 md:grid-cols-2">
-          <DriftOverTimeChart events={events.data!} />
-          <DriftByEndpointChart events={events.data!} />
+              ))}
+            </div>
+          )}
         </div>
-      )}
-
-      <PaginatedDriftTable
-        projects={projects.data ?? []}
-        showProject
-      />
+      </div>
     </AppShell>
   );
 }

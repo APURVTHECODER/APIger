@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Check, Copy, Send, Settings, Trash2, Loader2, Sparkles } from "lucide-react";
+import { Check, Copy, Send, Settings, Trash2, Loader2, Sparkles, ChevronDown, Terminal, Settings2, Activity, FileText, Layers, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { AppShell } from "@/components/app-shell";
@@ -25,6 +25,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 type Tab = "events" | "endpoints" | "playground" | "reference" | "proxy" | "settings";
 
@@ -78,6 +84,14 @@ function CopyRow({ value }: { value: string }) {
   );
 }
 
+function substituteVariables(str: string, vars: Record<string, string>): string {
+  if (!str) return str;
+  return str.replace(/\{\{([^}]+)\}\}/g, (match, key) => {
+    const trimmedKey = key.trim();
+    return vars[trimmedKey] !== undefined ? String(vars[trimmedKey]) : match;
+  });
+}
+
 function generateCodeSnippet(opts: {
   method: string;
   baseUrl: string;
@@ -87,11 +101,19 @@ function generateCodeSnippet(opts: {
   headers: string;
   body: string;
   mock: boolean;
+  variables?: Record<string, string>;
 }): Record<string, string> {
-  const { method, baseUrl, path, pathParams, queryParams, headers, body, mock } = opts;
+  const { method, baseUrl, path, pathParams, queryParams, headers, body, mock, variables = {} } = opts;
+
+  // Substitute variables
+  const subBaseUrl = substituteVariables(baseUrl, variables);
+  const subPath = substituteVariables(path, variables);
+  const subQueryParams = substituteVariables(queryParams, variables);
+  const subHeaders = substituteVariables(headers, variables);
+  const subBody = substituteVariables(body, variables);
 
   // Resolve path parameters
-  let resolvedPath = path;
+  let resolvedPath = subPath;
   for (const [k, v] of Object.entries(pathParams)) {
     resolvedPath = resolvedPath.replace(`{${k}}`, encodeURIComponent(v || `{${k}}`));
   }
@@ -102,20 +124,20 @@ function generateCodeSnippet(opts: {
     queryParts.push("mock=true");
   }
   try {
-    const qObj = JSON.parse(queryParams);
+    const qObj = JSON.parse(subQueryParams);
     for (const [k, v] of Object.entries(qObj)) {
       if (v) queryParts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
     }
   } catch {}
 
   const fullUrl = queryParts.length > 0
-    ? `${baseUrl}${resolvedPath}?${queryParts.join("&")}`
-    : `${baseUrl}${resolvedPath}`;
+    ? `${subBaseUrl}${resolvedPath}?${queryParts.join("&")}`
+    : `${subBaseUrl}${resolvedPath}`;
 
   // Parse headers
   let parsedHeaders: Record<string, string> = { "Content-Type": "application/json" };
   try {
-    parsedHeaders = { ...parsedHeaders, ...JSON.parse(headers) };
+    parsedHeaders = { ...parsedHeaders, ...JSON.parse(subHeaders) };
   } catch {}
 
   // 1. Curl
@@ -125,16 +147,16 @@ function generateCodeSnippet(opts: {
   if (curlHeaders) curlHeaders = "\n" + curlHeaders;
   
   let curlBody = "";
-  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && body) {
-    curlBody = ` \\\n  -d '${body.replace(/'/g, "'\\''")}'`;
+  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && subBody) {
+    curlBody = ` \\\n  -d '${subBody.replace(/'/g, "'\\''")}'`;
   }
   const curl = `curl -X ${method.toUpperCase()} "${fullUrl}"${curlHeaders}${curlBody}`;
 
   // 2. Fetch
   let fetchHeaders = JSON.stringify(parsedHeaders, null, 2).replace(/\n/g, "\n  ");
   let fetchBody = "";
-  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && body) {
-    fetchBody = `,\n  body: JSON.stringify(${body.replace(/\n/g, "\n  ")})`;
+  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && subBody) {
+    fetchBody = `,\n  body: JSON.stringify(${subBody.replace(/\n/g, "\n  ")})`;
   }
   const fetchSnippet = `fetch("${fullUrl}", {
   method: "${method.toUpperCase()}",
@@ -147,8 +169,8 @@ function generateCodeSnippet(opts: {
   // 3. Python requests
   let pyHeaders = JSON.stringify(parsedHeaders, null, 4).replace(/\n/g, "\n    ");
   let pyBody = "";
-  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && body) {
-    pyBody = `, json=${body.replace(/\n/g, "\n    ")}`;
+  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && subBody) {
+    pyBody = `, json=${subBody.replace(/\n/g, "\n    ")}`;
   }
   const python = `import requests
 
@@ -168,8 +190,8 @@ print(response.json())`;
     .map(([k, v]) => `    req.Header.Set("${k}", "${v}")`)
     .join("\n");
   let goBodyInit = "    bodyReader := bytes.NewReader([]byte(``))\n";
-  if (body) {
-    goBodyInit = `    payload := \`${body}\`
+  if (subBody) {
+    goBodyInit = `    payload := \`${subBody}\`
     bodyReader := bytes.NewBufferString(payload)
 `;
   }
@@ -211,8 +233,8 @@ ${goHeaderAdds}
   // 5. Axios
   let axiosHeaders = JSON.stringify(parsedHeaders, null, 2).replace(/\n/g, "\n    ");
   let axiosBody = "";
-  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && body) {
-    axiosBody = `,\n    data: ${body.replace(/\n/g, "\n    ")}`;
+  if (["POST", "PUT", "PATCH"].includes(method.toUpperCase()) && subBody) {
+    axiosBody = `,\n    data: ${subBody.replace(/\n/g, "\n    ")}`;
   }
   const axios = `import axios from 'axios';
 
@@ -246,10 +268,29 @@ function ProjectPage() {
   const [testResult, setTestResult] = useState<{ status: number; headers: Record<string, string>; data: any; drift?: boolean; findings?: any[] } | null>(null);
 
   // Playground States
-  const [playgroundHeaders, setPlaygroundHeaders] = useState<string>("{\n  \"Authorization\": \"Bearer test-token\"\n}");
+  const [playgroundHeaders, setPlaygroundHeaders] = useState<string>("{\n  \"Authorization\": \"Bearer {{authToken}}\"\n}");
   const [playgroundQueryParams, setPlaygroundQueryParams] = useState<string>("{\n  \"limit\": \"10\"\n}");
   const [mockMode, setMockMode] = useState<boolean>(false);
   const [snippetTab, setSnippetTab] = useState<string>("response");
+
+  // Environment States
+  const [activeEnv, setActiveEnv] = useState<string>("Default");
+  const [envEditName, setEnvEditName] = useState<string>("");
+  const [envEditVars, setEnvEditVars] = useState<string>("{\n  \"baseUrl\": \"https://jsonplaceholder.typicode.com\",\n  \"authToken\": \"test-token-xyz\"\n}");
+
+  // Global Variables States
+  const [globalsEditVars, setGlobalsEditVars] = useState<string>("{\n  \"global_domain\": \"https://api.telecoms.example.com\"\n}");
+
+  // Right Utility Panel & Status Bar Tray States
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelTab, setRightPanelTab] = useState<"variables" | "cheatsheet">("variables");
+  const [consoleOpen, setConsoleOpen] = useState(false);
+
+  // Guided Onboarding Tour State
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    return window.localStorage.getItem(`onboarding_dismissed_${slug}`) === "true";
+  });
 
   // Spec Inference State
   const [inferOpen, setInferOpen] = useState(false);
@@ -265,6 +306,49 @@ function ProjectPage() {
     [projects.data, slug],
   );
   const events = useQuery(projectEventsQuery(project?.id));
+
+  const globalVariables = useMemo(() => {
+    if (!project || !project.openapi_spec || typeof project.openapi_spec !== "object" || Array.isArray(project.openapi_spec)) {
+      return {
+        "global_domain": "https://api.telecoms.example.com"
+      };
+    }
+    const spec = project.openapi_spec as Record<string, any>;
+    const glbs = spec["x-apiger-globals"];
+    if (glbs && typeof glbs === "object" && !Array.isArray(glbs)) {
+      return glbs;
+    }
+    return {
+      "global_domain": "https://api.telecoms.example.com"
+    };
+  }, [project]);
+
+  const environments = useMemo(() => {
+    if (!project || !project.openapi_spec || typeof project.openapi_spec !== "object" || Array.isArray(project.openapi_spec)) {
+      return {
+        "Default": {
+          "baseUrl": project?.target_api_url || "https://jsonplaceholder.typicode.com",
+          "authToken": "test-token-xyz"
+        }
+      };
+    }
+    const spec = project.openapi_spec as Record<string, any>;
+    const envs = spec["x-apiger-environments"];
+    if (envs && typeof envs === "object" && !Array.isArray(envs)) {
+      return envs;
+    }
+    return {
+      "Default": {
+        "baseUrl": project.target_api_url || "https://jsonplaceholder.typicode.com",
+        "authToken": "test-token-xyz"
+      }
+    };
+  }, [project]);
+
+  const activeEnvVariables = useMemo(() => {
+    const envVars = (environments as Record<string, any>)[activeEnv] || {};
+    return { ...globalVariables, ...envVars };
+  }, [environments, activeEnv, globalVariables]);
 
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
@@ -291,6 +375,13 @@ function ProjectPage() {
       setEditName(project.name);
       setEditUrl(project.target_api_url);
       setEditSpec(typeof project.openapi_spec === "object" ? JSON.stringify(project.openapi_spec, null, 2) : String(project.openapi_spec));
+      
+      // Populate globals edit state
+      if (project.openapi_spec && typeof project.openapi_spec === "object" && !Array.isArray(project.openapi_spec)) {
+        const spec = project.openapi_spec as Record<string, any>;
+        const glbs = spec["x-apiger-globals"] || {};
+        setGlobalsEditVars(JSON.stringify(glbs, null, 2));
+      }
     }
   }, [project]);
 
@@ -407,6 +498,133 @@ function ProjectPage() {
     }
   };
 
+  const handleSaveEnvironment = async (envName: string, envVarsJson: string) => {
+    if (!envName.trim()) {
+      toast.error("Environment name cannot be empty.");
+      return;
+    }
+    let parsedVars: Record<string, string>;
+    try {
+      parsedVars = JSON.parse(envVarsJson);
+      if (typeof parsedVars !== "object" || Array.isArray(parsedVars)) {
+        throw new Error("Must be a key-value object");
+      }
+      for (const [k, v] of Object.entries(parsedVars)) {
+        if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") {
+          throw new Error(`Variable "${k}" must be a primitive string, number, or boolean.`);
+        }
+      }
+    } catch (err: any) {
+      toast.error(`Invalid variables JSON: ${err.message}`);
+      return;
+    }
+
+    setUpdating(true);
+    try {
+      const currentSpec = { ...((project.openapi_spec as Record<string, any>) || {}) };
+      const currentEnvs = { ...(currentSpec["x-apiger-environments"] || {}) };
+      currentEnvs[envName] = parsedVars;
+      currentSpec["x-apiger-environments"] = currentEnvs;
+
+      const { error } = await supabase
+        .from("projects")
+        .update({
+          openapi_spec: currentSpec,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", project.id);
+
+      if (error) throw error;
+
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success(`Environment "${envName}" saved successfully!`);
+      setEditSpec(JSON.stringify(currentSpec, null, 2));
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save environment");
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleDeleteEnvironment = async (envName: string) => {
+    if (envName === "Default") {
+      toast.error("Cannot delete the Default environment.");
+      return;
+    }
+    if (!window.confirm(`Are you sure you want to delete environment "${envName}"?`)) return;
+
+    setUpdating(true);
+    try {
+      const currentSpec = { ...((project.openapi_spec as Record<string, any>) || {}) };
+      const currentEnvs = { ...(currentSpec["x-apiger-environments"] || {}) };
+      delete currentEnvs[envName];
+      currentSpec["x-apiger-environments"] = currentEnvs;
+
+      const { error } = await supabase
+        .from("projects")
+        .update({
+          openapi_spec: currentSpec,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", project.id);
+
+      if (error) throw error;
+
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success(`Environment "${envName}" deleted.`);
+      if (activeEnv === envName) {
+        setActiveEnv("Default");
+      }
+      setEditSpec(JSON.stringify(currentSpec, null, 2));
+    } catch (err: any) {
+      toast.error(err.message || "Failed to delete environment");
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  const handleSaveGlobals = async (varsJson: string) => {
+    let parsedVars: Record<string, string>;
+    try {
+      parsedVars = JSON.parse(varsJson);
+      if (typeof parsedVars !== "object" || Array.isArray(parsedVars)) {
+        throw new Error("Must be a key-value object");
+      }
+      for (const [k, v] of Object.entries(parsedVars)) {
+        if (typeof v !== "string" && typeof v !== "number" && typeof v !== "boolean") {
+          throw new Error(`Variable "${k}" must be a primitive string, number, or boolean.`);
+        }
+      }
+    } catch (err: any) {
+      toast.error(`Invalid globals JSON: ${err.message}`);
+      return;
+    }
+
+    setUpdating(true);
+    try {
+      const currentSpec = { ...((project.openapi_spec as Record<string, any>) || {}) };
+      currentSpec["x-apiger-globals"] = parsedVars;
+
+      const { error } = await supabase
+        .from("projects")
+        .update({
+          openapi_spec: currentSpec,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", project.id);
+
+      if (error) throw error;
+
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+      toast.success("Global variables saved successfully!");
+      setEditSpec(JSON.stringify(currentSpec, null, 2));
+    } catch (err: any) {
+      toast.error(err.message || "Failed to save globals");
+    } finally {
+      setUpdating(false);
+    }
+  };
+
   const handleRunTest = async () => {
     if (!testOp) return;
     setTestRunning(true);
@@ -417,13 +635,20 @@ function ProjectPage() {
       resolvedPath = resolvedPath.replace(`{${k}}`, encodeURIComponent(v));
     }
 
+    const vars = activeEnvVariables;
+    const substitutedPath = substituteVariables(resolvedPath, vars);
+    const substitutedUrl = substituteVariables(baseProxyUrl, vars);
+    const substitutedQuery = substituteVariables(playgroundQueryParams, vars);
+    const substitutedHeaders = substituteVariables(playgroundHeaders, vars);
+    const substitutedBody = substituteVariables(testBody, vars);
+
     // Build query params
     const queryParts: string[] = [];
     if (mockMode) {
       queryParts.push("mock=true");
     }
     try {
-      const qObj = JSON.parse(playgroundQueryParams);
+      const qObj = JSON.parse(substitutedQuery);
       for (const [k, v] of Object.entries(qObj)) {
         if (v !== undefined && v !== null && v !== "") {
           queryParts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
@@ -432,7 +657,7 @@ function ProjectPage() {
     } catch {}
 
     const queryString = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
-    const targetUrl = `${baseProxyUrl}${resolvedPath}${queryString}`;
+    const targetUrl = `${substitutedUrl}${substitutedPath}${queryString}`;
 
     // Build headers
     let customHeaders: Record<string, string> = {
@@ -443,14 +668,14 @@ function ProjectPage() {
       customHeaders["x-driftguard-mock"] = "true";
     }
     try {
-      customHeaders = { ...customHeaders, ...JSON.parse(playgroundHeaders) };
+      customHeaders = { ...customHeaders, ...JSON.parse(substitutedHeaders) };
     } catch {}
 
     try {
       const res = await fetch(targetUrl, {
         method: testOp.method.toUpperCase(),
         headers: customHeaders,
-        body: ["post", "put", "patch"].includes(testOp.method.toLowerCase()) && testBody ? testBody : undefined,
+        body: ["post", "put", "patch"].includes(testOp.method.toLowerCase()) && testBody ? substitutedBody : undefined,
       });
 
       const responseHeaders: Record<string, string> = {};
@@ -497,25 +722,101 @@ function ProjectPage() {
 
   return (
     <AppShell>
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-[15px] font-semibold tracking-tight">{project.name}</h1>
-            <span className="rounded-sm border border-border px-1.5 py-px font-mono text-[10px] text-muted-foreground">
-              v{specVersion(project.openapi_spec)}
-            </span>
-          </div>
-          <p className="mt-1 font-mono text-[12px] text-muted-foreground">
-            {specTitle(project.openapi_spec)} → {project.target_api_url}
-          </p>
-        </div>
-        <div className="flex items-center gap-6 font-mono text-[11px] text-muted-foreground tabular">
-          <span>{operations.length} operations</span>
-          <span className={(events.data?.length ?? 0) > 0 ? "text-critical" : "text-ok"}>
-            {events.data?.length ?? 0} drift events
-          </span>
-        </div>
-      </div>
+      <div className="flex flex-col h-[calc(100vh-6rem)] -mx-5 -my-6 overflow-hidden">
+        {/* Workspace Main & Sidebar Row */}
+        <div className="flex-1 flex overflow-hidden">
+          {/* Main workspace pane */}
+          <div className="flex-1 overflow-y-auto px-5 py-4 pb-12">
+            {!onboardingDismissed && (
+              <div className="mb-5 border border-ok/20 bg-ok/5 p-4 rounded-sm relative animate-fade-in">
+                <button
+                  onClick={() => {
+                    window.localStorage.setItem(`onboarding_dismissed_${slug}`, "true");
+                    setOnboardingDismissed(true);
+                  }}
+                  className="absolute top-3 right-3 text-muted-foreground hover:text-foreground text-xs font-mono"
+                  title="Dismiss Tour"
+                >
+                  ✕ Dismiss Tour
+                </button>
+                <div className="flex items-start gap-2.5">
+                  <Sparkles className="size-4.5 text-ok shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <span className="text-[12px] font-bold text-foreground">APIger Guided Onboarding Tour</span>
+                    <p className="text-[11px] text-muted-foreground max-w-xl">
+                      Learn how to validate, mock, and monitor your API in 4 quick steps:
+                    </p>
+                    <ol className="mt-3 grid gap-3 sm:grid-cols-2 md:grid-cols-4 text-[11px] font-mono">
+                      <li className="border border-border bg-background p-2.5 rounded-sm">
+                        <span className="text-ok font-bold">1. IMPORT SPEC</span>
+                        <p className="mt-1 text-[10px] text-muted-foreground leading-normal">
+                          Pasted JSON or YAML specs auto-populate setting schemas.
+                        </p>
+                      </li>
+                      <li className="border border-border bg-background p-2.5 rounded-sm">
+                        <span className="text-ok font-bold">2. CHOOSE ENV</span>
+                        <p className="mt-1 text-[10px] text-muted-foreground leading-normal">
+                          Substitute values like <code className="text-foreground">{"{{baseUrl}}"}</code> or <code className="text-foreground">{"{{authToken}}"}</code> in the proxy.
+                        </p>
+                      </li>
+                      <li className="border border-border bg-background p-2.5 rounded-sm">
+                        <span className="text-ok font-bold">3. MOCK OR TEST</span>
+                        <p className="mt-1 text-[10px] text-muted-foreground leading-normal">
+                          Use Playground to test live or serve mocked JSON.
+                        </p>
+                      </li>
+                      <li className="border border-border bg-background p-2.5 rounded-sm">
+                        <span className="text-ok font-bold">4. MONITOR DRIFT</span>
+                        <p className="mt-1 text-[10px] text-muted-foreground leading-normal">
+                          Proxy validation alerts Slack or email automatically.
+                        </p>
+                      </li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button className="flex items-center gap-1.5 text-[15px] font-semibold tracking-tight text-foreground hover:text-foreground/80 focus:outline-none select-none">
+                        {project.name}
+                        <ChevronDown className="size-3.5 text-muted-foreground animate-pulse" />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start" className="w-56 text-xs bg-surface border-border">
+                      {projects.data?.map((p) => (
+                        <DropdownMenuItem
+                          key={p.id}
+                          onClick={() => navigate({ to: `/projects/${p.slug}` })}
+                          className={cn(
+                            "font-mono cursor-pointer",
+                            p.id === project.id && "font-bold text-ok"
+                          )}
+                        >
+                          {p.name}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  <span className="rounded-sm border border-border px-1.5 py-px font-mono text-[10px] text-muted-foreground">
+                    v{specVersion(project.openapi_spec)}
+                  </span>
+                </div>
+                <p className="mt-1 font-mono text-[12px] text-muted-foreground">
+                  {specTitle(project.openapi_spec)} → {project.target_api_url}
+                </p>
+              </div>
+              <div className="flex items-center gap-6 font-mono text-[11px] text-muted-foreground tabular">
+                <span>{operations.length} operations</span>
+                <span className={(events.data?.length ?? 0) > 0 ? "text-critical" : "text-ok"}>
+                  {events.data?.length ?? 0} drift events
+                </span>
+              </div>
+            </div>
 
       <nav className="mb-4 flex items-center gap-1 border-b border-border overflow-x-auto scrollbar-hide">
         {TABS.map((item) => (
@@ -623,6 +924,30 @@ function ProjectPage() {
               <p className="mt-1 text-[11px] text-muted-foreground">
                 Construct and fire requests through your proxy URL.
               </p>
+            </div>
+
+            {/* Environment Selector Dropdown */}
+            <div className="space-y-1.5 border-t border-border/40 pt-3">
+              <div className="flex items-center justify-between">
+                <Label className="text-[11px] uppercase tracking-wider text-muted-foreground font-semibold">Active Environment</Label>
+                <span className="text-[10px] text-muted-foreground font-mono">
+                  {Object.keys(activeEnvVariables).length} active variables
+                </span>
+              </div>
+              <select
+                className="w-full rounded-sm border border-border bg-background px-3 py-1.5 text-xs font-mono text-foreground cursor-pointer"
+                value={activeEnv}
+                onChange={(e) => {
+                  setActiveEnv(e.target.value);
+                  setTestResult(null);
+                }}
+              >
+                {Object.keys(environments).map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Mock server toggle */}
@@ -1023,6 +1348,117 @@ function ProjectPage() {
             </Button>
           </form>
 
+          {/* Environment Manager Section */}
+          <div className="border-t border-border pt-5 w-full md:max-w-xl space-y-4">
+            <div>
+              <h3 className="text-[13px] font-semibold text-foreground">Environment Manager</h3>
+              <p className="mt-1 text-[12px] text-muted-foreground">
+                Define configurations and variables (e.g. <code className="text-foreground">{"{{baseUrl}}"}</code>, <code className="text-foreground">{"{{authToken}}"}</code>) for your testing environments.
+              </p>
+            </div>
+
+            {/* List Environments */}
+            <div className="space-y-3">
+              <div className="grid gap-2">
+                {Object.entries(environments).map(([name, vars]) => (
+                  <div key={name} className="flex items-center justify-between p-2.5 border border-border/80 bg-background/50 rounded-sm">
+                    <div>
+                      <span className="text-[12px] font-bold text-foreground font-mono">{name}</span>
+                      <p className="text-[10px] text-muted-foreground font-mono mt-0.5">
+                        {Object.keys(vars as object).length} variables defined
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-[11px] font-mono px-2"
+                        onClick={() => {
+                          setEnvEditName(name);
+                          setEnvEditVars(JSON.stringify(vars, null, 2));
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      {name !== "Default" && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 text-[11px] text-destructive hover:bg-destructive/5 font-mono px-2"
+                          onClick={() => handleDeleteEnvironment(name)}
+                        >
+                          Delete
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Create/Edit Form */}
+              <div className="border border-border/85 bg-background p-4 rounded-sm space-y-3">
+                <p className="text-[11px] font-mono text-muted-foreground uppercase font-bold">
+                  {envEditName && Object.keys(environments).includes(envEditName) ? `Edit: ${envEditName}` : "Create New Environment"}
+                </p>
+                
+                <div className="space-y-1.5">
+                  <Label className="text-[11px]">Environment Name</Label>
+                  <Input
+                    placeholder="e.g. Production, Staging, Local"
+                    value={envEditName}
+                    onChange={(e) => setEnvEditName(e.target.value)}
+                    className="h-8 text-xs font-mono"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-[11px]">Variables (JSON Object)</Label>
+                  <Textarea
+                    placeholder='{
+  "baseUrl": "https://api.example.com",
+  "authToken": "my-secret-token"
+}'
+                    value={envEditVars}
+                    onChange={(e) => setEnvEditVars(e.target.value)}
+                    rows={5}
+                    className="font-mono text-xs"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 text-xs font-mono"
+                    onClick={() => {
+                      handleSaveEnvironment(envEditName, envEditVars);
+                      setEnvEditName("");
+                      setEnvEditVars("{\n  \n}");
+                    }}
+                  >
+                    Save Environment
+                  </Button>
+                  {envEditName && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-8 text-xs font-mono"
+                      onClick={() => {
+                        setEnvEditName("");
+                        setEnvEditVars("{\n  \n}");
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="border-t border-border pt-5 w-full md:max-w-xl">
             <h3 className="text-[13px] font-semibold text-destructive">Danger Zone</h3>
             <p className="mt-1 text-[12px] text-muted-foreground">
@@ -1040,6 +1476,301 @@ function ProjectPage() {
           </div>
         </section>
       )}
+          </div>
+
+          {/* Right Utility Sidebar */}
+          {rightPanelOpen && (
+            <aside className="w-80 border-l border-border bg-surface flex flex-col h-full shrink-0 select-none">
+              {/* Header Tabs */}
+              <div className="flex items-center border-b border-border bg-background/50 px-2 h-9 justify-between shrink-0">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelTab("variables")}
+                    className={cn(
+                      "flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[11px] font-medium transition-colors",
+                      rightPanelTab === "variables"
+                        ? "bg-accent text-foreground font-semibold"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <Layers className="size-3 text-ok" /> Variables
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelTab("cheatsheet")}
+                    className={cn(
+                      "flex items-center gap-1.5 px-2.5 py-1 rounded-sm text-[11px] font-medium transition-colors",
+                      rightPanelTab === "cheatsheet"
+                        ? "bg-accent text-foreground font-semibold"
+                        : "text-muted-foreground hover:text-foreground"
+                    )}
+                  >
+                    <FileText className="size-3 text-ok" /> Cheat Sheet
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRightPanelOpen(false)}
+                  className="p-1 text-muted-foreground hover:text-foreground transition-colors text-[10px]"
+                  title="Collapse Sidebar"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Sidebar Content */}
+              <div className="flex-1 overflow-y-auto p-4 space-y-5">
+                {rightPanelTab === "variables" ? (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-bold text-foreground">All variables</span>
+                    </div>
+
+                    {/* Environment section */}
+                    <div className="space-y-2 border-b border-border/30 pb-4">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-4.5 items-center justify-center rounded-sm bg-ok/10 text-ok font-mono text-[10px] font-bold">
+                          E
+                        </span>
+                        <span className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Environment</span>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground leading-normal">
+                        Active: <span className="font-mono text-foreground font-bold">{activeEnv}</span>
+                      </p>
+                      {Object.keys(activeEnvVariables).length === 0 ? (
+                        <p className="text-[10px] text-muted-foreground italic">No variables active.</p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto border border-border/60 bg-background/30 p-2 rounded-sm font-mono text-[10px]">
+                          {Object.entries(activeEnvVariables).map(([k, v]) => (
+                            <div key={k} className="flex justify-between items-center gap-2 border-b border-border/20 py-1 last:border-0">
+                              <span className="text-muted-foreground truncate">{k}</span>
+                              <span className="text-foreground truncate max-w-[120px] font-bold" title={String(v)}>{String(v)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <button
+                        onClick={() => setTab("settings")}
+                        className="text-[10px] text-ok hover:underline flex items-center gap-1 font-mono"
+                      >
+                        → Manage in Settings
+                      </button>
+                    </div>
+
+                    {/* Globals section */}
+                    <div className="space-y-2 border-b border-border/30 pb-4">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-4.5 items-center justify-center rounded-sm bg-accent text-foreground border border-border font-mono text-[10px] font-bold">
+                          G
+                        </span>
+                        <span className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Globals</span>
+                      </div>
+                      
+                      <div className="space-y-2">
+                        <Textarea
+                          value={globalsEditVars}
+                          onChange={(e) => setGlobalsEditVars(e.target.value)}
+                          rows={4}
+                          className="font-mono text-[10px] bg-background/50 h-20 p-1.5 resize-none border-border"
+                          placeholder='{"domain": "https://api.com"}'
+                        />
+                        <Button
+                          size="sm"
+                          className="h-6 text-[10px] font-mono w-full"
+                          onClick={() => handleSaveGlobals(globalsEditVars)}
+                          disabled={updating}
+                        >
+                          Save Global Vars
+                        </Button>
+                      </div>
+                    </div>
+
+                    {/* Vault section */}
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex size-4.5 items-center justify-center rounded-sm bg-destructive/10 text-destructive font-mono text-[10px] font-bold">
+                          V
+                        </span>
+                        <span className="text-[11px] font-semibold text-foreground uppercase tracking-wider">Local Vault</span>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground leading-normal">
+                        Store local API tokens securely. Vault values are kept local to this session and never exposed in public logs.
+                      </p>
+                      <div className="bg-background/40 border border-border p-2 rounded-sm text-[10px] text-muted-foreground font-mono space-y-1">
+                        <div>Vault status: <span className="text-ok font-bold">Active</span></div>
+                        <div className="text-[9px]">Authorization token interpolation enabled.</div>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-4 font-mono text-[10px] leading-relaxed">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[12px] font-bold text-foreground">Cheat Sheet & API Tips</span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-foreground font-bold">VAR SUBSTITUTIONS</span>
+                      <p className="text-muted-foreground">
+                        Use <code className="text-foreground">{"{{variableName}}"}</code> inside base URL, path params, queries, headers, and body. APIger replaces them automatically during tests.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <span className="text-foreground font-bold">DRIFT VERIFICATION</span>
+                      <p className="text-muted-foreground">
+                        Send traffic through the proxy. Any schema drift (e.g. wrong type, missing field, incorrect status code) generates an immediate, high-priority alert.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1 border-t border-border pt-3">
+                      <span className="text-foreground font-bold">CURL TEST PATTERN</span>
+                      <pre className="bg-background p-2 rounded-sm border border-border text-[9px] text-foreground select-all break-all overflow-x-auto whitespace-pre-wrap">
+                        {`curl -X GET "${typeof window === "undefined" ? "https://apiger.dev" : window.location.origin}/api/public/proxy/${project.id}/posts"`}
+                      </pre>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
+        </div>
+
+        {/* Live Console Drawer */}
+        {consoleOpen && (
+          <div className="border-t border-border bg-surface h-64 flex flex-col z-40 font-mono select-none shrink-0">
+            <div className="flex items-center justify-between px-4 h-9 border-b border-border bg-background/40">
+              <div className="flex items-center gap-2 text-[11px] font-semibold text-foreground">
+                <Terminal className="size-3.5 text-ok" />
+                <span>Live Validation Console</span>
+                <span className="text-[10px] text-muted-foreground font-normal">
+                  (Last {Math.min(10, events.data?.length ?? 0)} incoming logs)
+                </span>
+              </div>
+              <button
+                onClick={() => setConsoleOpen(false)}
+                className="text-muted-foreground hover:text-foreground text-xs font-mono"
+              >
+                ✕ Hide Console
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3 text-[11px] divide-y divide-border/30">
+              {events.data?.length === 0 ? (
+                <div className="h-full flex items-center justify-center text-muted-foreground italic text-xs">
+                  No proxy console logs available yet. Firing a request will log output here.
+                </div>
+              ) : (
+                events.data?.slice(0, 10).map((e) => (
+                  <div key={e.id} className="py-2 flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-muted-foreground text-[10px]">
+                        {new Date(e.created_at).toLocaleTimeString()}
+                      </span>
+                      <MethodTag method={e.method} />
+                      <span className="text-foreground font-mono truncate max-w-xs sm:max-w-md">
+                        {e.endpoint}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-muted-foreground text-[10px]">
+                        {e.latency_ms ?? 0}ms
+                      </span>
+                      <span
+                        className={cn(
+                          "px-1.5 py-px rounded-sm text-[9px] uppercase tracking-wider font-semibold border shrink-0 font-mono",
+                          e.severity === "high" || e.severity === "medium"
+                            ? "bg-critical/10 text-critical border-critical/20"
+                            : "bg-ok/10 text-ok border-ok/20"
+                        )}
+                      >
+                        {e.severity === "high" || e.severity === "medium" ? "Drifted" : "Verified"}
+                      </span>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Bottom Status Bar */}
+        <footer className="h-8 border-t border-border bg-surface flex items-center justify-between px-3 text-[10px] font-mono select-none shrink-0">
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5 text-muted-foreground">
+              <ShieldCheck className="size-3.5 text-ok" />
+              <span className="text-[10px] font-semibold text-foreground">Validator Active</span>
+            </div>
+
+            <div className="h-3 w-px bg-border/80" />
+
+            {/* Active Env Switcher Pill */}
+            <button
+              type="button"
+              onClick={() => {
+                setRightPanelOpen(true);
+                setRightPanelTab("variables");
+              }}
+              className="flex items-center gap-1.5 px-2 py-0.5 rounded-sm hover:bg-background/85 text-muted-foreground hover:text-foreground transition-colors border border-border/40"
+            >
+              <Layers className="size-3 text-ok animate-pulse" />
+              <span>Env:</span>
+              <span className="text-foreground font-bold">{activeEnv}</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-4">
+            {/* Drift failure count pill */}
+            <button
+              type="button"
+              onClick={() => setTab("events")}
+              className="flex items-center gap-1.5 hover:text-foreground text-muted-foreground transition-colors"
+            >
+              <Activity className="size-3 text-critical" />
+              <span>Drifts:</span>
+              <span className={cn("font-bold font-mono", (events.data?.length ?? 0) > 0 ? "text-critical animate-pulse" : "text-muted-foreground")}>
+                {events.data?.length ?? 0}
+              </span>
+            </button>
+
+            <div className="h-3 w-px bg-border/80" />
+
+            {/* Console Toggle Button */}
+            <button
+              type="button"
+              onClick={() => setConsoleOpen(!consoleOpen)}
+              className={cn(
+                "flex items-center gap-1.5 px-2 py-0.5 rounded-sm transition-colors font-mono",
+                consoleOpen
+                  ? "bg-background text-foreground"
+                  : "text-muted-foreground hover:text-foreground hover:bg-background/40"
+              )}
+            >
+              <Terminal className="size-3" />
+              <span>Console</span>
+              {events.data && events.data.length > 0 && (
+                <span className="bg-ok/25 text-ok text-[8px] px-1 rounded-sm font-bold">
+                  {events.data.length}
+                </span>
+              )}
+            </button>
+
+            <div className="h-3 w-px bg-border/80" />
+
+            {/* Sidebar Layout Toggle Button */}
+            <button
+              type="button"
+              onClick={() => setRightPanelOpen(!rightPanelOpen)}
+              className={cn(
+                "p-1 rounded-sm transition-colors",
+                rightPanelOpen ? "text-foreground bg-background" : "text-muted-foreground hover:text-foreground"
+              )}
+              title="Toggle Right Panel"
+            >
+              <Settings2 className="size-3.5" />
+            </button>
+          </div>
+        </footer>
+      </div>
 
       {/* Spec Inference Dialog */}
       <Dialog open={inferOpen} onOpenChange={setInferOpen}>

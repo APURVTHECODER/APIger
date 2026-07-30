@@ -190,8 +190,18 @@ export function DriftTable({
 
       {isLoading ? (
         <TableSkeleton rows={10} />
+      ) : events.length === 0 ? (
+        <div className="flex flex-col items-center justify-center text-center px-4 py-16 text-muted-foreground bg-surface/50 border-t border-border animate-fade-in">
+          <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-ok/10 text-ok mb-3">
+            ✓
+          </span>
+          <span className="text-[12px] font-bold text-foreground">Your API contract is secure!</span>
+          <p className="text-[11px] text-muted-foreground max-w-sm mt-1 leading-normal">
+            No contract drift events have been logged yet. Send a request containing schema mismatches through your proxy URL to see real-time drift reporting in action.
+          </p>
+        </div>
       ) : filtered.length === 0 ? (
-        <div className="flex items-center gap-2 px-4 py-10 text-[13px] text-muted-foreground">
+        <div className="flex items-center gap-2 px-4 py-10 text-[13px] text-muted-foreground border-t border-border">
           <AlertTriangle className="size-4" />
           No drift matches the current filter.
         </div>
