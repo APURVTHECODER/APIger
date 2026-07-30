@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 
 export function LandingPage() {
-  const [isSignUp, setIsSignUp] = useState(true);
+  const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -67,9 +67,6 @@ export function LandingPage() {
           <div className="flex items-center gap-4">
             <a href="#features" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
               Features
-            </a>
-            <a href="#demo" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
-              Interactive Demo
             </a>
             <Button variant="outline" size="sm" onClick={() => setIsSignUp(false)} className="h-8 text-xs">
               Sign In
@@ -164,15 +161,7 @@ export function LandingPage() {
                 </Button>
               </form>
 
-              <div className="border-t border-border/80 pt-4 text-center">
-                <button
-                  type="button"
-                  onClick={() => setIsSignUp(!isSignUp)}
-                  className="text-xs text-muted-foreground hover:text-foreground transition-colors underline"
-                >
-                  {isSignUp ? "Already have an account? Sign in" : "Need a new account? Sign up"}
-                </button>
-              </div>
+              {/* Sign up flow is disabled for now */}
             </div>
           </div>
 
@@ -272,7 +261,6 @@ export function LandingPage() {
           <div className="flex gap-4">
             <a href="#" className="hover:text-foreground">Privacy Policy</a>
             <a href="#" className="hover:text-foreground">Terms of Service</a>
-            <a href="mailto:support@driftguard.dev" className="hover:text-foreground">Support</a>
           </div>
         </div>
       </footer>
