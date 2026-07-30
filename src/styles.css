@@ -1,0 +1,157 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * DriftGuard design system — dark-first, strictly neutral, high density.
+ * Accents are muted (emerald / rose / amber at reduced chroma).
+ * Never hardcode color utilities in components; extend tokens here.
+ */
+
+@theme inline {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "JetBrains Mono", monospace;
+
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 2px);
+  --radius-2xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-critical: var(--critical);
+  --color-info: var(--info);
+
+  --color-chart-1: var(--critical);
+  --color-chart-2: var(--warn);
+  --color-chart-3: var(--ok);
+  --color-chart-4: var(--info);
+  --color-chart-5: var(--muted-foreground);
+
+  --color-sidebar: var(--surface);
+  --color-sidebar-foreground: var(--foreground);
+  --color-sidebar-primary: var(--primary);
+  --color-sidebar-primary-foreground: var(--primary-foreground);
+  --color-sidebar-accent: var(--accent);
+  --color-sidebar-accent-foreground: var(--accent-foreground);
+  --color-sidebar-border: var(--border);
+  --color-sidebar-ring: var(--ring);
+}
+
+:root {
+  --radius: 4px;
+
+  /* neutral-950 family */
+  --background: oklch(0.145 0.004 285);
+  --foreground: oklch(0.965 0.002 285);
+  --surface: oklch(0.178 0.004 285);
+  --surface-raised: oklch(0.212 0.004 285);
+  --card: oklch(0.178 0.004 285);
+  --card-foreground: oklch(0.965 0.002 285);
+  --popover: oklch(0.182 0.004 285);
+  --popover-foreground: oklch(0.965 0.002 285);
+
+  --primary: oklch(0.965 0.002 285);
+  --primary-foreground: oklch(0.16 0.004 285);
+  --secondary: oklch(0.232 0.004 285);
+  --secondary-foreground: oklch(0.92 0.002 285);
+  --muted: oklch(0.215 0.004 285);
+  --muted-foreground: oklch(0.648 0.006 285);
+  --accent: oklch(0.245 0.004 285);
+  --accent-foreground: oklch(0.965 0.002 285);
+
+  --destructive: oklch(0.58 0.14 20);
+  --destructive-foreground: oklch(0.97 0.01 20);
+
+  --border: oklch(0.268 0.004 285);
+  --border-strong: oklch(0.34 0.005 285);
+  --input: oklch(0.238 0.004 285);
+  --ring: oklch(0.45 0.006 285);
+
+  --ok: oklch(0.76 0.115 165);
+  --warn: oklch(0.79 0.12 78);
+  --critical: oklch(0.7 0.145 18);
+  --info: oklch(0.74 0.075 235);
+
+  --grid-line: oklch(1 0 0 / 4%);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  ::selection {
+    background: oklch(0.35 0.02 235);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border: 3px solid var(--background);
+    border-radius: 9999px;
+  }
+}
+
+@utility grid-backdrop {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Compact enterprise data row */
+@utility row-hover {
+  &:hover {
+    background-color: var(--surface);
+  }
+}
